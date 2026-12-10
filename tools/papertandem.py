@@ -17,7 +17,7 @@ from urllib.error import HTTPError, URLError
 
 from tandem_bundle import WorkflowError, json_read, pack, validate_zip
 from tandem_pdf import crop, extract
-from tandem_zotero import LocalAPI, ZoteroAPIError, import_pdf, upload_translation
+from tandem_zotero import LocalAPI, ZoteroAPIError, import_pdf, upload_translation, verify_translation
 
 
 def show(value):
@@ -83,7 +83,11 @@ def run(args):
     if args.command == "pack":
         return pack(args.workspace, args.translations, args.output, args.language)
     if args.command == "validate":
-        return validate_zip(args.bundle)
+        result = validate_zip(args.bundle)
+        if args.attachment is not None:
+            api = LocalAPI(args.api_url)
+            result.update(verify_translation(api, args.bundle, result["manifest"], attachment=args.attachment))
+        return result
     if args.command == "export-html":
         from tandem_export import export_html
         return export_html(args.bundle, args.output)
@@ -160,7 +164,9 @@ def main():
     build.add_argument("translations", type=Path)
     build.add_argument("output", type=Path)
     build.add_argument("--language", default="zh-CN")
-    commands.add_parser("validate", help="Validate a translated ZIP").add_argument("bundle", type=Path)
+    validate = commands.add_parser("validate", help="Validate a translated ZIP and optionally its Zotero attachment")
+    validate.add_argument("bundle", type=Path)
+    validate.add_argument("--attachment", help="Verify the stored ZIP and source PDF using the attachment key from upload")
     export = commands.add_parser("export-html", help="Export a standalone translation for offline or mobile reading")
     export.add_argument("bundle", type=Path)
     export.add_argument("output", type=Path)

@@ -1,6 +1,6 @@
 # PaperTandem for Zotero
 
-在 Zotero 里解锁双语对照阅读体验。原文和译文可通过选区双向定位。
+使用现代 Coding Agent 在 Zotero 里解锁双语对照阅读体验。原文和译文可通过选区双向定位。
 
 译文由 AI Agent 一次生成，和 PDF 一起存在 Zotero 的论文条目下，随 Zotero 同步。
 
@@ -35,7 +35,7 @@ python3 tools/build.py
    帮我把 Zotero 里的《论文标题》译成简体中文。
    ```
 
-   生成译文需要 Python 3.11+、Node.js 和 PyMuPDF。可以让它先检查环境。如果 Zotero 弹窗询问是否允许写入，确认允许。
+   生成译文时可用 `nix develop` 准备环境，也可使用 Python 虚拟环境和单独安装的 Node.js。如果 Zotero 弹窗询问是否允许写入，确认允许。 [环境配置](docs/development.md#开发环境)
 
 4. **回 Zotero 打开原 PDF。** 论文条目下会多一个叫「PaperTandem · zh-CN」的 ZIP 文件。这就是译文数据包。双击同一条目下的原 PDF，再点「双语对照」。
 

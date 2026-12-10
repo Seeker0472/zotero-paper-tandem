@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from tandem_bundle import WorkflowError, json_bytes, make_bundle, pack, validate_zip
 from tandem_export import export_html
 from tandem_pdf import crop, extract
-from tandem_zotero import LocalAPI, ZoteroAPIError, upload_translation
+from tandem_zotero import LocalAPI, ZoteroAPIError, upload_translation, verify_translation
 
 try:
     import pymupdf
@@ -125,6 +125,38 @@ class ZoteroWorkflow(unittest.TestCase):
             source.write_bytes(b"%PDF-1.0 a revised file")
             with self.assertRaisesRegex(WorkflowError, "changed"):
                 upload_translation(api, bundle, manifest)
+
+    def test_validate_readback_rejects_wrong_attachment_bytes_and_stale_pdf(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pdf = root / "paper.pdf"
+            pdf.write_bytes(b"%PDF-1.0 reviewed version")
+            expected = root / "reviewed.zip"
+            expected.write_bytes(b"reviewed ZIP bytes")
+            stored = root / "stored.zip"
+            stored.write_bytes(expected.read_bytes())
+            manifest = {"sourceKey": KEY, "sourceSHA256": hashlib.sha256(pdf.read_bytes()).hexdigest(),
+                        "language": "zh-CN"}
+            saved = {"itemType": "attachment", "parentItem": PARENT, "linkMode": "imported_file",
+                     "filename": "stored.zip", "tags": [{"tag": "paper-tandem:pdf:" + KEY}]}
+            api = Mock()
+            api.source_pdf.return_value = {"parentItem": PARENT}
+            api.item.return_value = {"data": saved}
+            api.attachment_path.side_effect = lambda key, **options: {KEY: pdf, TRANSLATION: stored}[key]
+
+            result = verify_translation(api, expected, manifest, attachment=TRANSLATION)
+            self.assertEqual(result, {"parentKey": PARENT, "pdfKey": KEY, "attachmentKey": TRANSLATION})
+            saved["tags"].append({"tag": "paper-tandem:language:fr"})
+            with self.assertRaisesRegex(WorkflowError, "language tag"):
+                verify_translation(api, expected, manifest, attachment=TRANSLATION)
+            saved["tags"].pop()
+            stored.write_bytes(b"different ZIP bytes")
+            with self.assertRaisesRegex(WorkflowError, "stored ZIP.*differs"):
+                verify_translation(api, expected, manifest, attachment=TRANSLATION)
+            stored.write_bytes(expected.read_bytes())
+            pdf.write_bytes(b"%PDF-1.0 newer version")
+            with self.assertRaisesRegex(WorkflowError, f"PDF {KEY} changed"):
+                verify_translation(api, expected, manifest, attachment=TRANSLATION)
 
     def test_single_use_api_authentication_is_reissued_and_sync_uses_distinct_token(self):
         api = LocalAPI("http://127.0.0.1:23119")

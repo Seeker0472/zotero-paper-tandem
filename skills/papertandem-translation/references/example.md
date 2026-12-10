@@ -58,26 +58,22 @@ python3 tools/papertandem.py crop "$workspace/paper.pdf" "$workspace/review" 2 7
 
 ```bash
 python3 tools/papertandem.py pack "$workspace/review" "$workspace/review/translations.json" "$workspace/translation.zip"
-python3 tools/papertandem.py validate "$workspace/translation.zip"
 python3 tools/papertandem.py export-html "$workspace/translation.zip" "$workspace/preview.html"
 ```
 
-`pack` 检查源 ID、占位符和包结构，`validate` 复核最终 ZIP，HTML 预览用于检查阅读顺序、公式、脚注和图片。
+`pack` 检查源 ID、占位符和包结构。上传前对照原 PDF、裁图文件和 HTML 预览，检查阅读顺序、公式、脚注、图例和裁切边界。只交付本地 ZIP 时，运行 `validate "$workspace/translation.zip"` 复核包结构。
 
-## 在真实 Zotero 阅读器验收
+## 写入 Zotero 并用脚本验收
 
 ```bash
-python3 tools/papertandem.py upload "$workspace/translation.zip"
+python3 tools/papertandem.py upload "$workspace/translation.zip" > "$workspace/upload.json" &&
+  attachment_key=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["attachmentKey"])' < "$workspace/upload.json") &&
+  python3 tools/papertandem.py validate "$workspace/translation.zip" --attachment "$attachment_key"
 ```
 
 本地 API 的写入许可由 Zotero 弹窗授予。单次许可可能在分阶段上传时再次询问。用户选择「始终允许」后，CLI 会记住该 Zotero 实例对应的授权。已获授权的自动化也可通过 `ZOTERO_LOCAL_API_KEY` 传入写入凭据。
 
-在 Zotero 打开同一个 PDF，实测以下交互。
-
-- 拖选原文半句，查看对应整句译文。拖选部分译文，核对 PDF 原句、原生临时高亮和跨页「下一处」。带图注及脚注的内容各抽查一处。
-- 检查「显示原文整句」默认关闭。开启后再次拖选部分译文，核对右栏显示的完整原文及「复制原文」。
-- 在左栏拖选部分文字，用 `Ctrl+C`（macOS 为 `⌘C`）和 Zotero 高亮工具检查复制与批注的范围与实际拖选一致。
-- 暂停「跟随选区」后再次拖选，确认两栏保持当前位置，再用「定位原句」手动查看。只有页码的对齐项应跳到对应页。
+`validate --attachment` 通过本地 API 只读回查附件，核对父条目、标签、已存 ZIP 的字节和源 PDF 的 SHA-256。命令成功即完成常规验收。 [按需复测阅读器交互](../../../docs/development.md#按需复测阅读器交互)
 
 ## 按返回的附件 key 同步
 

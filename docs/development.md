@@ -6,9 +6,36 @@ PaperTandem 是 Zotero 的启动式插件。`addon/bootstrap.js` 加载阅读器
 
 `addon/bundle.js` 校验译文包与源 PDF 的关联，解析结构、缓存包内素材并计算双向定位。PDF 和译文包下载后可以离线阅读。`tools/papertandem.py` 提供提取、裁图、打包和上传等命令。打包使用与插件共用的结构校验器，库写入走 Zotero 10 本地 API。 [译文包格式](format.md) · [Agent 工作流](../skills/papertandem-translation/SKILL.md) · [Zotero 本地 API](https://www.zotero.org/support/dev/web_api/v3/local_api)
 
+## 开发环境
+
+### Nix
+
+在 x86-64 或 ARM64 Linux、Apple Silicon Mac 上，从仓库根目录运行 `nix develop`。开发环境提供 Python、PyMuPDF 和 Node.js，版本由 `flake.lock` 固定。单次运行命令时，可以用 `nix develop --command python3 tools/papertandem.py --help`。Intel Mac 可使用下方的 Python 虚拟环境。
+
+### Python 虚拟环境
+
+安装 Python 3.11 或更新版本和 Node.js LTS，并确认终端能运行 `node --version`。在仓库根目录创建虚拟环境并安装 Python 依赖。PyMuPDF 使用与 Nix 环境相同的版本。 [requirements.txt](../requirements.txt)
+
+Linux 和 macOS
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+Windows PowerShell
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Windows 下运行项目命令时，用 `.\.venv\Scripts\python.exe` 替换示例中的 `python3`。
+
 ## 验证
 
-在仓库根目录运行。安装 PyMuPDF 可执行 PDF 提取和裁图测试。
+配置开发环境后，在仓库根目录运行。
 
 ```bash
 xpi=$(python3 tools/build.py)
@@ -22,7 +49,16 @@ Linux 上需要 Zotero 和 Xvfb 运行原生冒烟测试。测试使用临时配
 python3 test/zotero_smoke.py "$xpi"
 ```
 
-浏览器排版预览可以用 `python3 -m http.server 8765 --bind 127.0.0.1` 启动，然后打开 `http://127.0.0.1:8765/test/reader-ui.html`。涉及定位、原生批注和多附件关联的改动在真实 Zotero 阅读器里复测。验证接收端时，用一份可同步的测试译文包检查第二台设备能否下载并离线阅读。 [阅读器验收示例](../skills/papertandem-translation/references/example.md#在真实-zotero-阅读器验收)
+浏览器排版预览可以用 `python3 -m http.server 8765 --bind 127.0.0.1` 启动，然后打开 `http://127.0.0.1:8765/test/reader-ui.html`。验证接收端时，用一份可同步的测试译文包检查第二台设备能否下载并离线阅读。常规译文交付使用 `validate --attachment` 回查 Zotero。 [译文包验收示例](../skills/papertandem-translation/references/example.md#写入-zotero-并用脚本验收)
+
+### 按需复测阅读器交互
+
+涉及定位、原生批注和多附件关联的改动先运行原生冒烟测试。用户要求实测界面，或脚本结果表明确需排查原生交互时，在 Zotero 打开同一个 PDF，按问题范围选用以下检查。
+
+- 拖选原文半句，查看对应整句译文。拖选部分译文，核对 PDF 原句、原生临时高亮和跨页「下一处」。带图注及脚注的内容各抽查一处。
+- 检查「显示原文整句」默认关闭。开启后再次拖选部分译文，核对右栏显示的完整原文及「复制原文」。
+- 在左栏拖选部分文字，用 `Ctrl+C`（macOS 为 `⌘C`）和 Zotero 高亮工具检查复制与批注的范围与实际拖选一致。
+- 暂停「跟随选区」后再次拖选，确认两栏保持当前位置，再用「定位原句」手动查看。只有页码的对齐项应跳到对应页。
 
 ## 本机同步协议
 

@@ -37,4 +37,4 @@ python3 tools/papertandem.py crop "$workspace/paper.pdf" "$workspace/review" 10 
 
 ## 分阶段验收
 
-只移除已经在裁图保留或确认属于重复页饰的内容。汇总页段译文后，比较校正稿的 ID、位置和占位符，运行 `pack`、`validate` 与 `export-html`。预览里检查子图完整性、章节顺序、参考文献和脚注链接。上传后在 Zotero 原生阅读器抽查第 10–11 个物理页的续句、图 6 的图注或图号，以及脚注展开与返回原页。分别记录 HTML 版式检查、PDF 联动实测和同步结果。
+只移除已经在裁图保留或确认属于重复页饰的内容。汇总页段译文后，比较校正稿的 ID、位置和占位符，运行 `pack` 与 `export-html`。上传前对照原 PDF 和裁图文件，检查子图完整性、章节顺序、参考文献和脚注链接。上传后用 `validate --attachment` 回查 Zotero。如果需要实测阅读器，可抽查第 10–11 个物理页的续句、图 6 的图注或图号，以及脚注展开与返回原页。 [常规脚本验收](example.md#写入-zotero-并用脚本验收) · [阅读器交互复测](../../../docs/development.md#按需复测阅读器交互)

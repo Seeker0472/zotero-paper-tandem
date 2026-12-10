@@ -394,3 +394,32 @@ def upload_translation(api, path, manifest):
     md5 = api.upload_file(key, path, filename=filename, content_type="application/zip", previous_hash=old,
                           previous_mtime=old_mtime)
     return {"parentKey": parent, "pdfKey": source_key, "attachmentKey": key, "md5": md5, "updated": bool(candidates)}
+
+
+def verify_translation(api, path, manifest, *, attachment):
+    source_key = manifest["sourceKey"]
+    pdf = api.source_pdf(source_key)
+    if pdf.get("deleted"):
+        raise WorkflowError(f"PDF {source_key} is in the Zotero trash")
+    parent = pdf["parentItem"]
+    saved = api.item(attachment)["data"]
+    if saved.get("itemType") != "attachment" or saved.get("linkMode") != "imported_file" \
+            or saved.get("parentItem") != parent or saved.get("deleted"):
+        raise WorkflowError(f"{attachment} must be a stored attachment under Zotero item {parent}")
+    if saved.get("contentType") != "application/zip" and not (saved.get("filename") or "").lower().endswith(".zip"):
+        raise WorkflowError(f"Zotero attachment {attachment} is not identified as a ZIP")
+
+    tags = {entry["tag"] for entry in saved.get("tags", [])}
+    if SOURCE_TAG + source_key not in tags:
+        raise WorkflowError(f"{attachment} is missing its PaperTandem tag for PDF {source_key}")
+    language_tag = LANGUAGE_TAG + manifest["language"].lower()
+    if any(tag.startswith(LANGUAGE_TAG) for tag in tags) and all(tag.lower() != language_tag for tag in tags):
+        raise WorkflowError(f"{attachment} has a language tag that does not match the translation ZIP")
+
+    saved_zip = api.attachment_path(attachment, required=True)
+    if digest(saved_zip) != digest(path):
+        raise WorkflowError(f"The stored ZIP for {attachment} differs from {path}")
+    source_pdf = api.attachment_path(source_key, required=True)
+    if digest(source_pdf) != manifest["sourceSHA256"]:
+        raise WorkflowError(f"PDF {source_key} changed. Re-extract and realign against its current contents.")
+    return {"parentKey": parent, "pdfKey": source_key, "attachmentKey": attachment}
