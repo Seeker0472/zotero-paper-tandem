@@ -4,9 +4,9 @@
 
 ## 安装与阅读
 
-1. 在 Zotero 10.0.9 或同一 10.0 系列的更新版本中打开「工具 → 插件」。从齿轮菜单选择「从文件安装插件」，选取 `dist/papertandem-0.2.0.xpi`。从源码打包时运行 `python3 tools/build.py`。当前版本通过 XPI 手动更新。更新后可以重新打开已打开的 PDF 标签页。
+1. 在 Zotero 10.0.9 或同一 10.0 系列的更新版本中打开「工具 → 插件」。从齿轮菜单选择「从文件安装插件」，选取 `dist/papertandem-0.2.1.xpi`。从源码打包时运行 `python3 tools/build.py`。当前版本通过 XPI 手动更新。更新后可以重新打开已打开的 PDF 标签页。
 2. 为要阅读的 PDF 生成并上传译文包。下面的 agent 示例提供完整命令。
-3. 打开论文 PDF，点击「双语对照」。拖选左侧原文可定位译文，拖选右侧译文可定位原文。左栏能按可用的坐标临时高亮，只有页码时就打开原页。关闭「跟随选区」可独立阅读两栏，仍可手动点击「定位原句」。
+3. 打开论文 PDF，点击「双语对照」。拖选左侧原文可定位译文。译文在右栏中央 80% 时保持当前位置，超出时滚动到中央。拖选右侧译文可定位原文，左栏会按坐标临时高亮，只有页码时就打开原页。关闭「跟随选区」可独立阅读两栏，仍可手动点击「定位原句」。
 4. 开启「显示原文整句」，拖选原文后可在右栏查看整句、点击「复制原文」或跳到原页。需要保留批注时，在左栏用 Zotero 的高亮菜单保存实际拖选范围。
 5. 拖动中间分隔线或用方向键调整宽度。点击译文栏内的图号、表号、公式编号或脚注原页按钮可回看原 PDF。
 
@@ -31,7 +31,7 @@ python3 -m unittest discover -s test -p 'test_*.py'
 在 Linux 上，可用 Zotero、Xvfb 和 Python 运行原生 UI 测试。测试创建自己的 Zotero 配置和文献库。可用 ImageMagick 的 `import` 选项配合 `--screenshot` 保存测试窗口。
 
 ```bash
-python3 test/zotero_smoke.py dist/papertandem-0.2.0.xpi
+python3 test/zotero_smoke.py dist/papertandem-0.2.1.xpi
 ```
 
 可启动 `python3 -m http.server 8765 --bind 127.0.0.1`，在 Chromium 中打开 `http://127.0.0.1:8765/test/reader-ui.html` 验证交互和排版。扫描版 PDF 的 OCR 在本版范围之外。双栏阅读顺序、复杂图表、公式与脚注需要 agent 对照原页校正。

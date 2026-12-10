@@ -769,20 +769,28 @@ var PaperTandemReader = (() => {
 
     scrollToHighlights() {
       const viewport = this.scroll.getBoundingClientRect();
+      let firstRect;
       let top = Infinity;
       let bottom = -Infinity;
       for (const node of this.highlighted) {
         for (const rect of node.getClientRects()) {
-          top = Math.min(top, rect.top);
+          if (rect.top < top) {
+            firstRect = rect;
+            top = rect.top;
+          }
           bottom = Math.max(bottom, rect.bottom);
         }
       }
-      if (top === Infinity || (top >= viewport.top && bottom <= viewport.bottom)) return;
-      if (top < viewport.top || bottom - top >= viewport.height) {
-        this.scroll.scrollTop += top - viewport.top - 18;
-      } else {
-        this.scroll.scrollTop += bottom - viewport.bottom + 18;
+      if (!firstRect || !viewport.height) return;
+      const margin = viewport.height * 0.1;
+      if (bottom - top > viewport.height * 0.8) {
+        // A long match may have empty space between fragments. Keep its start in view.
+        ({ top, bottom } = firstRect);
       }
+      if (top >= viewport.top + margin && bottom <= viewport.bottom - margin) return;
+      const highlightCenter = (top + bottom) / 2;
+      const viewportCenter = viewport.top + viewport.height / 2;
+      this.scroll.scrollTop += highlightCenter - viewportCenter;
     }
   }
 

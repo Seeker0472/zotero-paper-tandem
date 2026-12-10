@@ -43,6 +43,10 @@
   };
   const group = (id, ...content) => ({ id, content });
   const pdfLocation = (pageIndex, x, y) => ({ pageIndex, rects: [[x, y, x + 90, y + 12]] });
+  const sampleGroups = new Map([
+    [8, group("long-start", "长对齐组的开头。")],
+    [12, group("middle", "中间的结果。")],
+  ]);
   const groups = [
     { id: "a1", sourceText: "The result is reproducible.", targets: ["first"], locations: [pdfLocation(0, 72, 660)] },
     { id: "a2", sourceText: "The result is reproducible.", targets: ["last"], locations: [pdfLocation(0, 280, 660)] },
@@ -51,6 +55,9 @@
     { id: "a5", sourceText: "Page-only heading.", targets: ["intro"], locations: [{ pageIndex: 4 }] },
     { id: "a6", sourceText: "A sentence spans two pages.", targets: ["paired"],
       locations: [pdfLocation(5, 40, 90), pdfLocation(6, 40, 600)] },
+    { id: "a7", sourceText: "A short result.", targets: ["middle"], locations: [pdfLocation(8, 72, 660)] },
+    { id: "a8", sourceText: "A widely separated alignment.", targets: ["long-end", "long-start"],
+      locations: [pdfLocation(9, 72, 660)] },
   ];
   const doc = {
     title: "双栏论文的协同阅读",
@@ -60,9 +67,14 @@
         group("first", { type: "strong", content: ["左栏结果可复现"] }, "。", { type: "footnote", id: "note", label: "1" }),
         group("neighbor", "下一条结果也可复现。"),
       ] },
-      ...Array.from({ length: 24 }, (_, index) => ({ type: "paragraph", id: `p${index}`, groups: [group(`spill${index}`, "图文译文保存在本地附件中。按段落排版时，文字可随栏宽自然换行。")]})),
+      ...Array.from({ length: 24 }, (_, index) => ({
+        type: "paragraph", id: `p${index}`,
+        groups: [sampleGroups.get(index)
+          || group(`spill${index}`, "图文译文保存在本地附件中。按段落排版时，文字可随栏宽自然换行。")],
+      })),
       { type: "paragraph", id: "ending", groups: [group("last", "右栏结果可复现。")] },
       { type: "paragraph", id: "paired-block", groups: [group("paired", "这是一条跨页句子。")] },
+      { type: "paragraph", id: "long-end-block", groups: [group("long-end", "长对齐组的结尾。")] },
     ],
     footnotes: [{ id: "note", label: "1", groups: [group("note-text", "这条脚注的译文可就地展开。")], location: pdfLocation(2, 72, 100) }],
   };
@@ -108,6 +120,45 @@
     reader, params: { annotation: { text, position: groups[index].locations[0] } },
   });
 
+  function verifyFollowBand() {
+    const viewport = scroll();
+    const middle = text("middle");
+    const bounds = viewport.getBoundingClientRect();
+    const center = rect => (rect.top + rect.bottom) / 2;
+    const position = (node, y) => {
+      viewport.scrollTop += center(node.getBoundingClientRect()) - y;
+      check(Math.abs(center(node.getBoundingClientRect()) - y) < 2, "The test can place the match without clamping");
+    };
+
+    position(middle, bounds.top + 0.3 * bounds.height);
+    const withinBand = viewport.scrollTop;
+    select(6, "short result");
+    check(targets() === "middle" && viewport.scrollTop === withinBand,
+      "A match inside the central 80% highlights without scrolling");
+
+    const halfHeight = middle.getBoundingClientRect().height / 2;
+    const bandEdges = [bounds.top + 0.1 * bounds.height, bounds.bottom - 0.1 * bounds.height];
+    position(middle, bandEdges[0] + halfHeight - 5);
+    select(6, "short result");
+    check(Math.abs(center(middle.getBoundingClientRect()) - center(bounds)) < 2,
+      "A visible match entering the top 10% moves to the center");
+
+    position(middle, bandEdges[1] - halfHeight + 5);
+    select(6, "short result");
+    check(Math.abs(center(middle.getBoundingClientRect()) - center(bounds)) < 2,
+      "A visible match entering the bottom 10% moves to the center");
+
+    const start = text("long-start");
+    const end = text("long-end");
+    check(end.getBoundingClientRect().bottom - start.getBoundingClientRect().top > 0.8 * bounds.height,
+      "The oversized match spans more than the central band");
+    position(start, center(bounds));
+    const centeredStart = viewport.scrollTop;
+    select(7, "widely separated");
+    check(targets() === "long-start,long-end" && viewport.scrollTop === centeredStart,
+      "An oversized match keeps its first line in place when it is already centered");
+  }
+
   async function run() {
     const css = await (await fetch("../addon/reader.css")).text();
     PaperTandemReader.start({ id: "reader-test", css });
@@ -128,6 +179,7 @@
 
     select(0);
     check(targets() === "first" && scroll().scrollTop === 0, "An on-screen match highlights without scrolling");
+    verifyFollowBand();
     select(1);
     const scrolled = scroll().scrollTop;
     check(targets() === "last" && scrolled > 0, "Coordinates select an off-screen duplicate and scroll to it");
