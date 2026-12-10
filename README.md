@@ -1,37 +1,54 @@
 # PaperTandem for Zotero
 
-在 Zotero 的 PDF 阅读标签页中并排阅读原文和中文译文。原文和译文可通过选区双向定位。译文、图表、公式和脚注随 Zotero 的存储附件保存，下载后可离线阅读。
+在 Zotero 里解锁双语对照阅读体验。原文和译文可通过选区双向定位。
 
-## 安装与阅读
+译文由 AI Agent 一次生成，和 PDF 一起存在 Zotero 的论文条目下，随 Zotero 同步。
 
-1. 在 Zotero 10.0.9 或同一 10.0 系列的更新版本中打开「工具 → 插件」。从齿轮菜单选择「从文件安装插件」，选取 `dist/papertandem-0.2.1.xpi`。从源码打包时运行 `python3 tools/build.py`。当前版本通过 XPI 手动更新。更新后可以重新打开已打开的 PDF 标签页。
-2. 为要阅读的 PDF 生成并上传译文包。下面的 agent 示例提供完整命令。
-3. 打开论文 PDF，点击「双语对照」。拖选左侧原文可定位译文。译文在右栏中央 80% 时保持当前位置，超出时滚动到中央。拖选右侧译文可定位原文，左栏会按坐标临时高亮，只有页码时就打开原页。关闭「跟随选区」可独立阅读两栏，仍可手动点击「定位原句」。
-4. 开启「显示原文整句」，拖选原文后可在右栏查看整句、点击「复制原文」或跳到原页。需要保留批注时，在左栏用 Zotero 的高亮菜单保存实际拖选范围。
-5. 拖动中间分隔线或用方向键调整宽度。点击译文栏内的图号、表号、公式编号或脚注原页按钮可回看原 PDF。
+[安装插件](#安装插件) · [翻译第一篇论文](#翻译第一篇论文)
 
-## 生成与同步
+![PaperTandem 双语阅读界面，左边是英文 PDF，右边是中文译文。](docs/images/reading.png)
 
-CLI 使用 Python 3.11+ 和 Node.js。提取文字与裁图需要 [PyMuPDF](https://pymupdf.readthedocs.io/en/latest/installation.html)。打开 Zotero「设置 → 高级」中的本地应用通信开关。首次执行写入命令时，在 Zotero 授权弹窗中授权。Agent 负责检查抽取结果并填入中文译文。运行 `export-html` 可导出包含图片的独立 HTML，在手机或其他浏览器离线打开。
+*在右边选中「并排」两个字，左边亮起对应的英文句子。勾选「显示原文整句」后，也可以直接在右边读和复制这句英文。*
 
-- [Agent skill](skills/papertandem-translation/SKILL.md) 和 [命令示例](skills/papertandem-translation/references/example.md)
-- [译文包格式与坐标约定](docs/format.md)
-- [产品设计](docs/design.md)
+## 安装插件
 
-Zotero 配置好个人库附件同步后，PDF 和译文包可随 WebDAV 同步。需要立即触发时，使用「工具 → PaperTandem：复制本机同步令牌」，通过环境变量 `PAPERTANDEM_SYNC_TOKEN` 交给 CLI，然后执行 `sync --attachment 附件KEY --wait`。更新已同步的译文包后，请用上述带附件 key 的同步命令，让 Zotero 重新检查附件文件。同步完成表示发起端已处理该轮同步，需要在接收端同步并打开附件以确认下载。手机上的 Zotero 可以继续查看原 PDF 和原生批注。
+适用于 Zotero 桌面版 **10.0.9 起的 10.0.x 版本**。
 
-## 开发与验证
+在 Zotero 打开「工具 → 插件」，点右上角的齿轮，选「从文件安装插件」，然后选择这个 XPI 文件。
+
+想从源码编译的话，在项目目录运行下面的命令。安装包会生成在 `dist/` 里。
 
 ```bash
 python3 tools/build.py
-node --test --test-reporter=spec test/*.test.js
-python3 -m unittest discover -s test -p 'test_*.py'
 ```
 
-在 Linux 上，可用 Zotero、Xvfb 和 Python 运行原生 UI 测试。测试创建自己的 Zotero 配置和文献库。可用 ImageMagick 的 `import` 选项配合 `--screenshot` 保存测试窗口。
+之后打开一份 PDF，阅读器上方会出现「双语对照」按钮。
 
-```bash
-python3 test/zotero_smoke.py dist/papertandem-0.2.1.xpi
-```
+## 翻译第一篇论文
 
-可启动 `python3 -m http.server 8765 --bind 127.0.0.1`，在 Chromium 中打开 `http://127.0.0.1:8765/test/reader-ui.html` 验证交互和排版。扫描版 PDF 的 OCR 在本版范围之外。双栏阅读顺序、复杂图表、公式与脚注需要 agent 对照原页校正。
+1. **在 Zotero 里选一篇论文。** 让 Zotero 保持打开。第一次可以挑个人库里一篇已经下载、能用鼠标选中文字的 PDF。
+2. **打开本机连接。** 在 Zotero 的「设置 → 高级」勾选「允许此计算机上的其他应用程序与 Zotero 通讯」。这样翻译工具就能找到你的论文。
+3. **把论文交给 Codex 等工具。** 在同一台电脑上用它打开 PaperTandem 项目目录。把下面的《论文标题》换成 Zotero 里的题名，再发给它。
+
+   ```text
+   先读 skills/papertandem-translation/SKILL.md。
+   帮我把 Zotero 里的《论文标题》译成简体中文。
+   ```
+
+   生成译文需要 Python 3.11+、Node.js 和 PyMuPDF。可以让它先检查环境。如果 Zotero 弹窗询问是否允许写入，确认允许。
+
+4. **回 Zotero 打开原 PDF。** 论文条目下会多一个叫「PaperTandem · zh-CN」的 ZIP 文件。这就是译文数据包。双击同一条目下的原 PDF，再点「双语对照」。
+
+## 阅读时怎么用
+
+- **看对应译文。** 在左边拖选原文，右边会高亮与之对应的译文。
+- **查原句。** 在右边拖选译文，左边会跳到原文。能定位到具体文字时，左边会短暂高亮。勾选右栏顶部的「显示原文整句」，就能在右边读和复制原句。
+- **两边分开读。** 取消勾选「跟随选区」。需要回到原文时，选中译文，再点弹出的定位按钮。
+
+换电脑时，先在两台电脑上启用 Zotero 的附件同步。另一台电脑装好插件后，同步这篇论文并下载 PDF 和译文 ZIP。如果右栏提示「译文包尚未下载」，点「下载并重试」。两个文件都在本地后，可以离线读。
+
+## 其他文档
+
+- [翻译命令和完整示例](skills/papertandem-translation/references/example.md)
+- [双栏论文怎么校正版面](skills/papertandem-translation/references/fast18-layout.md)
+- [译文包格式](docs/format.md) · [开发与测试](docs/development.md)
