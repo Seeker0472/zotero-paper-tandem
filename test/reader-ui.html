@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN" dir="ltr" data-color-scheme="light">
+<meta charset="utf-8">
+<title>PaperTandem 译文栏测试</title>
+<style>
+  body { margin: 0; background: #ededed; --bottom-placeholder-height: 0px; }
+  .toolbar { height: 41px; display: flex; align-items: center; padding: 0 12px; background: white; }
+  #split-view { position: absolute; inset: 41px 0 0; display: grid; place-items: start center; }
+  #split-view p { background: white; width: 80%; min-height: 95%; margin: 8px 0; }
+  #result { position: absolute; inset: auto auto 2px 4px; z-index: 100; font-family: monospace; }
+</style>
+<header class="toolbar"><div class="end"><div class="custom-sections"></div></div></header>
+<div id="split-view"><p aria-label="PDF 占位"></p></div>
+<output id="result" data-result="pending"></output>
+<script src="../addon/bundle.js"></script>
+<script src="../addon/reader.js"></script>
+<script>
+  const listeners = new Map();
+  const loads = [];
+  const navigations = [];
+  const reader = {
+    type: "pdf",
+    itemID: 1,
+    _iframeWindow: window,
+    navigate: async destination => navigations.push(destination),
+  };
+  const Zotero = {
+    Reader: {
+      _readers: [reader],
+      registerEventListener: (type, handler) => listeners.set(type, handler),
+      unregisterEventListener: type => listeners.delete(type),
+    },
+    logError: console.error,
+  };
+  const group = (id, ...content) => ({ id, content });
+  const pdfLocation = (pageIndex, x, y) => ({ pageIndex, rects: [[x, y, x + 90, y + 12]] });
+  const groups = [
+    { id: "a1", sourceText: "The result is reproducible.", targets: ["first"], locations: [pdfLocation(0, 72, 660)] },
+    { id: "a2", sourceText: "The result is reproducible.", targets: ["last"], locations: [pdfLocation(0, 280, 660)] },
+    { id: "a3", sourceText: "The footnote is linked.", targets: ["note-text"], locations: [pdfLocation(2, 72, 100)] },
+  ];
+  const doc = {
+    title: "双栏论文的协同阅读",
+    blocks: [
+      { type: "heading", level: 1, id: "heading", groups: [group("intro", "实验结果")] },
+      { type: "paragraph", id: "opening", groups: [group("first", { type: "strong", content: ["左栏结果可复现"] }, "。", { type: "footnote", id: "note", label: "1" })] },
+      ...Array.from({ length: 24 }, (_, index) => ({ type: "paragraph", id: `p${index}`, groups: [group(`spill${index}`, "图文译文保存在本地附件中。按段落排版时，文字可随栏宽自然换行。")]})),
+      { type: "paragraph", id: "ending", groups: [group("last", "右栏结果可复现。")] },
+    ],
+    footnotes: [{ id: "note", label: "1", groups: [group("note-text", "这条脚注的译文可就地展开。")], location: pdfLocation(2, 72, 100) }],
+  };
+  let loadBundle = async () => ({
+    status: "ready", manifest: { language: "zh-CN" }, document: doc, alignment: { groups }, assets: new Map(),
+  });
+  PaperTandemBundle.loadForItem = (_zotero, _itemID, options) => {
+    loads.push(options);
+    return loadBundle();
+  };
+
+  const frame = () => document.querySelector(".pt-translation-frame");
+  const pane = () => frame().contentDocument;
+  const toggle = () => document.querySelector(".pt-toolbar-toggle");
+  const scroll = () => pane().querySelector(".pt-scroll");
+  const targets = () => [...pane().querySelectorAll(".pt-current")].map(node => node.dataset.ptTarget).join(",");
+  const check = (condition, message) => { if (!condition) throw new Error(message); };
+  const settle = () => new Promise(resolve => setTimeout(resolve, 40));
+  const select = (index, text = "result") => listeners.get("renderTextSelectionPopup")({
+    reader, params: { annotation: { text, position: groups[index].locations[0] } },
+  });
+
+  async function run() {
+    const css = await (await fetch("../addon/reader.css")).text();
+    PaperTandemReader.start({ id: "reader-test", css });
+    const pdf = document.querySelector("#split-view");
+    const fullWidth = pdf.clientWidth;
+    toggle().click();
+    await settle();
+    check(pane().querySelector("strong")?.textContent === "左栏结果可复现", "Rich text renders");
+    check(pdf.clientWidth + frame().getBoundingClientRect().width >= fullWidth - 1, "Panes use the full width");
+    check(pdf.clientWidth < fullWidth, "Split view shrinks the PDF");
+    const width = frame().clientWidth;
+    document.querySelector(".pt-divider").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
+    check(frame().clientWidth > width, "The keyboard separator grows the translated pane");
+
+    select(0);
+    check(targets() === "first" && scroll().scrollTop === 0, "An on-screen match highlights without scrolling");
+    select(1);
+    const scrolled = scroll().scrollTop;
+    check(targets() === "last" && scrolled > 0, "Coordinates select an off-screen duplicate and scroll to it");
+    const follow = pane().querySelector("input[type=checkbox]");
+    follow.click();
+    select(0);
+    check(targets() === "last" && scroll().scrollTop === scrolled, "Pausing keeps the current highlight and position");
+    follow.click();
+    select(2, "footnote");
+    check(targets() === "note-text" && pane().querySelector("[aria-expanded=true]"), "Matching a footnote opens it in place");
+    pane().querySelector(".pt-location").click();
+    check(navigations[0]?.position.pageIndex === 2, "A footnote jumps to its original rectangle");
+
+    document.documentElement.dataset.colorScheme = "dark";
+    await settle();
+    check(pane().documentElement.dataset.colorScheme === "dark", "The pane follows the host theme");
+    pane().querySelector(".pt-close").click();
+    check(pdf.clientWidth === fullWidth && toggle().getAttribute("aria-pressed") === "false", "Close restores full PDF width");
+
+    let resolveObsolete;
+    loadBundle = () => new Promise(resolve => { resolveObsolete = resolve; });
+    toggle().click();
+    toggle().click();
+    loadBundle = async () => ({ status: "unavailable", reason: "bundle-file" });
+    toggle().click();
+    await settle();
+    resolveObsolete({ status: "stale" });
+    await settle();
+    check(pane().querySelector(".pt-message h2").textContent.includes("尚未下载"), "Closing cancels results from older requests");
+    pane().querySelector(".pt-action").click();
+    check(loads.at(-1).download === true, "A manual package retry requests file sync");
+    PaperTandemReader.stop();
+    check(!frame() && !toggle() && listeners.size === 0, "Disabling removes controls and listeners");
+  }
+
+  run().then(() => {
+    document.querySelector("#result").dataset.result = "pass";
+    document.querySelector("#result").textContent = "PASS";
+  }, error => {
+    document.querySelector("#result").dataset.result = "fail";
+    document.querySelector("#result").textContent = `${error.message}\n${error.stack}`;
+  });
+</script>
+</html>
