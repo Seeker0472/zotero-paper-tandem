@@ -123,25 +123,235 @@ var PaperTandemReader = (() => {
         this.showFollowStatus();
       });
       followLabel.append(this.follow, "跟随选区");
+      const sourceLabel = element(this.doc, "label", "pt-follow");
+      this.sourceToggle = element(this.doc, "input", "pt-source-toggle");
+      this.sourceToggle.type = "checkbox";
+      this.sourceToggle.addEventListener("change", () => this.updateSourceCard());
+      sourceLabel.append(this.sourceToggle, "显示原文整句");
       const close = button(this.doc, "pt-close", "×", () => this.close(true));
       close.setAttribute("aria-label", "关闭译文栏");
       close.title = "关闭译文栏";
-      actions.append(followLabel, close);
-      header.append(title, actions);
+      actions.append(followLabel, sourceLabel);
+      header.append(title, actions, close);
       this.status = element(this.doc, "div", "pt-follow-status");
       this.status.setAttribute("role", "status");
       this.scroll = element(this.doc, "div", "pt-scroll");
       this.scroll.tabIndex = 0;
       this.scroll.setAttribute("role", "region");
       this.scroll.setAttribute("aria-label", "译文内容");
-      shell.append(header, this.status, this.scroll);
+      shell.append(header, this.status, this.scroll, this.createSourceCard());
       this.doc.body.append(shell);
+      this.connectTranslationSelection();
       this.doc.addEventListener("keydown", event => {
         if (event.key === "Escape" && !this.preview?.open && !event.defaultPrevented) {
           event.preventDefault();
-          this.close(true);
+          if (this.sourceCard.hidden) this.close(true);
+          else this.clearSourceCard();
         }
       });
+    }
+
+    createSourceCard() {
+      this.sourceCard = element(this.doc, "aside", "pt-source-card");
+      this.sourceCard.hidden = true;
+      this.sourceCard.setAttribute("aria-label", "对应原文");
+      const header = element(this.doc, "div", "pt-source-actions");
+      header.append(element(this.doc, "strong", "pt-source-label", "对应原文"));
+      this.sourceCopy = button(this.doc, "pt-action pt-source-copy", "复制原文", () => this.copySource());
+      this.sourceLocate = button(this.doc, "pt-action pt-source-locate", "定位原句", () => this.locateSource());
+      this.sourceNext = button(this.doc, "pt-action pt-source-next", "下一处", () => {
+        const preview = this.sourcePreview;
+        preview.index = (preview.index + 1) % preview.destinations.length;
+        void this.locateSource();
+      });
+      const close = button(this.doc, "pt-close", "×", () => this.clearSourceCard());
+      close.setAttribute("aria-label", "关闭对应原文");
+      header.append(this.sourceCopy, this.sourceLocate, this.sourceNext, close);
+      this.sourceText = element(this.doc, "p", "pt-source-text");
+      this.sourceText.dir = "auto";
+      this.sourceFeedback = element(this.doc, "div", "pt-source-feedback");
+      this.sourceFeedback.setAttribute("role", "status");
+      this.sourceCard.append(header, this.sourceText, this.sourceFeedback);
+      return this.sourceCard;
+    }
+
+    connectTranslationSelection() {
+      let pointer;
+      this.scroll.addEventListener("pointerdown", event => {
+        if (event.button === 0 && this.article?.contains(event.target) && !event.target.closest("button")) {
+          pointer = event.pointerId;
+        }
+      });
+      this.doc.addEventListener("pointercancel", event => {
+        if (event.pointerId === pointer) pointer = undefined;
+      });
+      this.doc.addEventListener("pointerup", event => {
+        if (event.pointerId !== pointer) return;
+        pointer = undefined;
+        this.doc.defaultView.setTimeout(() => this.followTranslationSelection(), 0);
+      });
+      this.doc.addEventListener("keyup", event => {
+        if (event.shiftKey && /^(Arrow(Left|Right|Up|Down)|Home|End|Page(Up|Down))$/.test(event.key)) {
+          this.followTranslationSelection();
+        }
+      });
+      this.scroll.addEventListener("scroll", () => this.placeSourceCard());
+      this.doc.defaultView.addEventListener("resize", () => this.placeSourceCard());
+    }
+
+    translationTargets(range) {
+      const nodes = this.doc.createTreeWalker(range.commonAncestorContainer, this.doc.defaultView.NodeFilter.SHOW_TEXT);
+      const targets = new Map();
+      const noteAt = node => (node.nodeType === 1 ? node : node.parentElement)?.closest(".pt-footnote");
+      const endpointNotes = [noteAt(range.startContainer), noteAt(range.endContainer)];
+      let node = nodes.currentNode.nodeType === 3 ? nodes.currentNode : nodes.nextNode();
+      for (; node; node = nodes.nextNode()) {
+        if (!range.intersectsNode(node) || node.parentElement.closest("button, [hidden]")) continue;
+        const start = node === range.startContainer ? range.startOffset : 0;
+        const end = node === range.endContainer ? range.endOffset : node.length;
+        if (!node.data.slice(start, end).trim()) continue;
+
+        const note = noteAt(node);
+        if (note && !endpointNotes.includes(note)) continue;
+        const ids = [];
+        for (let parent = node.parentElement; parent && parent !== this.article; parent = parent.parentElement) {
+          if (parent.dataset.ptTarget) ids.push(parent.dataset.ptTarget);
+          if (parent === note) break;
+        }
+        const [id, ...ancestors] = ids;
+        if (id && !targets.has(id)) targets.set(id, { id, ancestors });
+      }
+      return [...targets.values()];
+    }
+
+    followTranslationSelection() {
+      if (!this.open || !this.bundle || !this.article) return;
+      const selection = this.doc.getSelection();
+      if (!selection?.rangeCount || selection.isCollapsed
+        || !this.article.contains(selection.anchorNode) || !this.article.contains(selection.focusNode)) {
+        if (this.sourcePreview?.origin === "translation") this.clearSourceCard();
+        return;
+      }
+      const range = selection.getRangeAt(0);
+      const groups = PaperTandemBundle.resolveSourceGroups(this.bundle.alignment, this.translationTargets(range));
+      if (this.follow.checked && groups.length) this.clearHighlights();
+      this.setSourcePreview(groups, "translation", range.cloneRange());
+      if (this.follow.checked) void this.locateSource();
+    }
+
+    setSourcePreview(groups, origin, anchor) {
+      if (groups.length === 0) {
+        this.clearSourceCard();
+        return;
+      }
+      this.sourcePreview = {
+        origin, anchor, index: 0,
+        destinations: PaperTandemBundle.planSourceDestinations(groups),
+        hasSentence: groups.some(group => !group.granularity || group.granularity === "sentence"),
+        text: groups.filter(group => !group.granularity || group.granularity === "sentence")
+          .map(group => group.sourceText.trim()).filter(Boolean).join("\n\n"),
+      };
+      this.sourceFeedback.textContent = "";
+      this.updateSourceCard();
+    }
+
+    clearSourceCard() {
+      this.sourcePreview = null;
+      if (this.sourceCard) this.sourceCard.hidden = true;
+    }
+
+    updateSourceCard() {
+      const preview = this.sourcePreview;
+      const excerpt = this.sourceToggle.checked ? preview?.text : "";
+      const destination = preview?.destinations[preview.index];
+      this.sourceCard.hidden = !excerpt && (!destination || preview.origin === "pdf");
+      this.sourceText.textContent = excerpt || "";
+      this.sourceText.hidden = !excerpt;
+      this.sourceCopy.hidden = !excerpt;
+      if (this.sourceCard.hidden) return;
+      this.sourceLocate.hidden = !destination;
+      this.sourceLocate.textContent = destination?.destination.position
+        ? preview.hasSentence ? "定位原句" : "定位原段"
+        : "查看原页";
+      this.sourceNext.hidden = preview.destinations.length < 2;
+      this.placeSourceCard();
+    }
+
+    placeSourceCard() {
+      if (this.sourceCard.hidden) return;
+      const viewport = this.scroll.getBoundingClientRect();
+      const rect = this.sourcePreview.anchor?.getBoundingClientRect();
+      const gap = 8;
+      const top = viewport.top + gap;
+      const bottom = Math.max(top, viewport.bottom - this.sourceCard.offsetHeight - gap);
+      const nearby = rect && rect.bottom > viewport.top && rect.top < viewport.bottom;
+      const below = nearby ? rect.bottom + gap : bottom;
+      const above = nearby ? rect.top - this.sourceCard.offsetHeight - gap : bottom;
+      this.sourceCard.style.top = `${Math.max(top, Math.min(bottom, below > bottom ? above : below))}px`;
+    }
+
+    async copySource() {
+      const preview = this.sourcePreview;
+      const text = preview?.text;
+      if (!text) return;
+      let feedback;
+      try {
+        if (typeof Components !== "undefined") {
+          const clipboard = Components.classes["@mozilla.org/widget/clipboardhelper;1"]
+            .getService(Components.interfaces.nsIClipboardHelper);
+          clipboard.copyString(text);
+        } else {
+          await this.doc.defaultView.navigator.clipboard.writeText(text);
+        }
+        feedback = "已复制原文";
+      } catch (error) {
+        Zotero.logError(error);
+        feedback = "复制失败，请选中文字后手动复制";
+      }
+      if (preview !== this.sourcePreview) return;
+      this.sourceFeedback.textContent = feedback;
+      this.placeSourceCard();
+    }
+
+    async navigateSource(destination, isCurrent = () => true) {
+      try {
+        await this.reader.navigate(destination);
+        return destination;
+      } catch (error) {
+        if (!destination.position || !isCurrent()) throw error;
+        const page = { pageIndex: destination.position.pageIndex };
+        await this.reader.navigate(page);
+        return page;
+      }
+    }
+
+    async locateSource() {
+      const preview = this.sourcePreview;
+      const target = preview?.destinations[preview.index];
+      if (!target) return;
+      const isCurrent = () => preview === this.sourcePreview && preview.destinations[preview.index] === target;
+      try {
+        const destination = await this.navigateSource(target.destination, isCurrent);
+        if (!isCurrent()) return;
+        const pages = destination.position ? target.pageIndices : [destination.pageIndex];
+        if (!destination.position && target.destination.position) {
+          const pageTargets = target.pageIndices.map(pageIndex => ({
+            pageIndices: [pageIndex],
+            destination: { pageIndex },
+          }));
+          preview.destinations.splice(preview.index, 1, ...pageTargets);
+          this.updateSourceCard();
+        }
+        this.sourceFeedback.textContent = pages.length > 1
+          ? `已定位原 PDF 第 ${pages[0] + 1}–${pages.at(-1) + 1} 页`
+          : `已定位原 PDF 第 ${pages[0] + 1} 页`;
+        this.showFollowStatus("已定位选择内容的对应原文");
+      } catch (error) {
+        if (!isCurrent()) return;
+        Zotero.logError(error);
+        this.sourceFeedback.textContent = "无法跳转到原 PDF 的对应位置";
+      }
+      this.placeSourceCard();
     }
 
     connectDivider() {
@@ -205,6 +415,7 @@ var PaperTandemReader = (() => {
 
     openContent() {
       this.follow.checked = true;
+      this.sourceToggle.checked = false;
       void this.load();
     }
 
@@ -260,6 +471,7 @@ var PaperTandemReader = (() => {
     showMessage(status) {
       const [heading, description] = messages[status] || messages.invalid;
       this.follow.disabled = true;
+      this.sourceToggle.disabled = true;
       this.status.hidden = true;
       this.scroll.setAttribute("aria-busy", String(status === "loading"));
       const message = element(this.doc, "div", "pt-message");
@@ -273,7 +485,7 @@ var PaperTandemReader = (() => {
     }
 
     showFollowStatus(message) {
-      const status = this.follow.checked ? message || "在左栏选择文字以定位译文" : "已暂停跟随，可独立阅读译文";
+      const status = this.follow.checked ? message || "选中文字以定位另一栏" : "已暂停跟随，可独立阅读译文";
       if (this.status.textContent !== status) this.status.textContent = status;
       this.status.dataset.following = String(this.follow.checked);
     }
@@ -284,6 +496,9 @@ var PaperTandemReader = (() => {
       this.preview = null;
       this.scroll?.replaceChildren();
       this.bundle = null;
+      this.article = null;
+      this.lastPdfAnnotation = null;
+      this.clearSourceCard();
       for (const url of this.urls.values()) this.doc.defaultView?.URL.revokeObjectURL(url);
       this.urls.clear();
       this.highlighted = [];
@@ -313,6 +528,7 @@ var PaperTandemReader = (() => {
         for (const group of note.groups) this.targetNotes.set(group.id, note.id);
       }
       const article = element(this.doc, "article", "pt-article");
+      this.article = article;
       article.lang = bundle.manifest.language;
       if (bundle.document.title) article.append(element(this.doc, "h2", "pt-article-title", bundle.document.title));
       for (const block of bundle.document.blocks) article.append(this.renderBlock(block));
@@ -328,6 +544,7 @@ var PaperTandemReader = (() => {
       this.scroll.scrollTop = 0;
       this.scroll.setAttribute("aria-busy", "false");
       this.follow.disabled = false;
+      this.sourceToggle.disabled = false;
       this.status.hidden = false;
       this.showFollowStatus();
     }
@@ -466,7 +683,7 @@ var PaperTandemReader = (() => {
         const destination = location.rects?.length
           ? { position: location }
           : { pageIndex: location.pageIndex };
-        this.reader.navigate(destination).catch(error => {
+        this.navigateSource(destination).catch(error => {
           Zotero.logError(error);
           this.status.textContent = "无法跳转到原 PDF 的对应位置";
         });
@@ -518,6 +735,11 @@ var PaperTandemReader = (() => {
       preview.showModal();
     }
 
+    clearHighlights() {
+      for (const target of this.highlighted) target.classList.remove("pt-current");
+      this.highlighted = [];
+    }
+
     followSelection(selection) {
       if (!this.open || !this.follow.checked) return;
       if (!this.bundle) {
@@ -525,9 +747,9 @@ var PaperTandemReader = (() => {
         return;
       }
       this.pendingSelection = null;
-      const ids = PaperTandemBundle.matchSelection(this.bundle.alignment, selection);
-      for (const target of this.highlighted) target.classList.remove("pt-current");
-      this.highlighted = [];
+      const groups = PaperTandemBundle.matchSourceGroups(this.bundle.alignment, selection);
+      const ids = new Set(groups.flatMap(group => group.targets));
+      this.clearHighlights();
       for (const id of ids) {
         let targets = this.targets.get(id)?.filter(target => !target.closest("[hidden]"));
         if (!targets?.length && this.targetNotes.has(id)) {
@@ -542,6 +764,7 @@ var PaperTandemReader = (() => {
       }
       this.showFollowStatus(this.highlighted.length ? "已定位所选文字的对应译文" : "未找到可信的对应译文");
       this.scrollToHighlights();
+      this.setSourcePreview(groups, "pdf", this.highlighted[0]);
     }
 
     scrollToHighlights() {
@@ -564,7 +787,7 @@ var PaperTandemReader = (() => {
   }
 
   function renderToolbar({ reader, doc, append }) {
-    if (reader.type !== "pdf" || reader._isTransient?.()) return;
+    if (reader.type !== "pdf") return;
     if (!readers.has(reader)) readers.set(reader, new ReaderPanel(reader, doc));
     readers.get(reader).addToolbarButton(append);
   }
@@ -572,34 +795,16 @@ var PaperTandemReader = (() => {
   function renderSelection({ reader, params }) {
     const panel = readers.get(reader);
     const annotation = params.annotation;
-    if (!panel?.open || !panel.follow?.checked || !annotation?.position || !annotation.text) return;
-    const selection = { text: annotation.text, position: annotation.position };
-    // Zotero's popup supplies combined text for at most two pages.
-    // The PDF view can supply the selected text and geometry for each page.
-    const ranges = reader._internalReader?._lastView?._selectionRanges;
-    if (ranges?.length > 1 && ranges[0].text && annotation.text.startsWith(ranges[0].text)
-      && ranges[0].position?.pageIndex === annotation.position.pageIndex) {
-      selection.ranges = Array.from(ranges).filter(range => !range.collapsed);
-      selection.text = selection.ranges.map(range => range.text).join(" ");
-    }
-    panel.followSelection(selection);
+    if (!panel?.open || !panel.follow || !annotation?.position || !annotation.text) return;
+    if (panel.sourcePreview?.origin === "translation" && panel.lastPdfAnnotation === annotation) return;
+    panel.lastPdfAnnotation = annotation;
+    panel.followSelection({ text: annotation.text, position: annotation.position });
   }
 
   function start({ id, css }) {
     stylesheet = css;
     Zotero.Reader.registerEventListener("renderToolbar", renderToolbar, id);
     Zotero.Reader.registerEventListener("renderTextSelectionPopup", renderSelection, id);
-    for (const reader of Zotero.Reader._readers || []) {
-      const doc = reader._iframeWindow?.document;
-      const section = doc?.querySelector(".toolbar .end .custom-sections");
-      if (section) {
-        renderToolbar({ reader, doc, append(node) {
-          const wrapper = element(doc, "div", "pt-toolbar-section");
-          wrapper.append(node);
-          section.append(wrapper);
-        } });
-      }
-    }
   }
 
   function stop() {

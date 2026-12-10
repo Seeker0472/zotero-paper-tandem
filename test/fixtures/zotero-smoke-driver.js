@@ -42,10 +42,33 @@ async function drag(win, reader, start, end, y = 682) {
   };
   const a = getPoint(start);
   const b = getPoint(end);
+  await dragBetween(win, a, b, [a[0], a[1] + 14]);
+}
+
+async function dragTranslation(win, opened, id) {
+  const frame = translationFrame(opened.host);
+  const content = frame.contentDocument;
+  const span = content.querySelector(`[data-pt-target="${id}"]`);
+  const text = span.firstChild;
+  const range = content.createRange();
+  range.setStart(text, 0);
+  range.setEnd(text, 2);
+  const rect = range.getBoundingClientRect();
+  const pill = frame.getBoundingClientRect();
+  const outer = opened.reader._iframe.getBoundingClientRect();
+  const x = outer.left + pill.left + frame.clientLeft;
+  const y = outer.top + pill.top + frame.clientTop + (rect.top + rect.bottom) / 2;
+  check(rect.width > 4, "The translation selection spans visible text");
+  await dragBetween(win, [x + rect.left + 1, y], [x + rect.right - 1, y]);
+  return content.defaultView.getSelection().toString();
+}
+
+async function dragBetween(win, a, b, clear) {
   const send = (kind, point) => win.windowUtils.sendMouseEvent(kind, ...point, 0, 1, 0);
-  const clear = [a[0], a[1] + 14];
-  send("mousedown", clear);
-  send("mouseup", clear);
+  if (clear) {
+    send("mousedown", clear);
+    send("mouseup", clear);
+  }
   send("mousemove", a);
   send("mousedown", a);
   for (let step = 1; step <= 8; step++) {
@@ -104,23 +127,42 @@ async function run() {
     "PDF page loaded");
   await pause(700);
   check(first.item.getAnnotations().length === 0, "Fixture begins without native annotations");
+  const sourceToggle = pane.querySelector(".pt-source-toggle");
+  check(sourceToggle && !sourceToggle.checked, "The whole-original option defaults to off");
   await drag(win, first.reader, 75, 125);
   const highlights = () => [...article.querySelectorAll(".pt-current")].map(node => node.dataset.ptTarget);
   check(highlights().includes("s1") && !highlights().includes("s2"),
     "Native PDF drag highlights the matching sentence only. Targets: " + highlights().join(","));
+  check(!pane.querySelector(".pt-source-text")?.textContent.trim(), "The default follow experience shows only the translation");
+  sourceToggle.click();
+  await drag(win, first.reader, 75, 130);
+  const original = "The method works offline.";
+  await until(() => pane.querySelector(".pt-source-text")?.textContent === original, "whole source excerpt");
+  const partial = view._selectionRanges[0].text;
+  check(original.startsWith(partial) && original !== partial, "The native selection still contains only the dragged words");
   check(first.item.getAnnotations().length === 0, "Following a selection does not save a native annotation");
   const popup = await until(() => first.host.querySelector(".selection-popup"), "native selection popup");
   const nativeHighlight = popup.querySelector(".colors .color-button");
   check(nativeHighlight, "The native selection popup retains its Highlight action");
   nativeHighlight.click();
   await until(() => first.item.getAnnotations().length === 1, "native annotation save");
+  check(first.item.getAnnotations()[0].annotationText === partial, "Native highlighting still saves only the dragged words");
+  pane.querySelector(".pt-source-copy").click();
+  await until(() => pane.querySelector(".pt-source-feedback")?.textContent === "已复制原文", "native clipboard write");
 
   await drag(win, first.reader, 135, 345);
   check(highlights().includes("s1") && highlights().includes("s2"), "A multi-sentence PDF selection matches both groups");
   await drag(win, first.reader, 353, 420, 653);
   check(highlights().join(",") === "s4", "Identical text in the adjacent column matches its own translation");
 
-  const follow = pane.querySelector("input[type=checkbox]");
+  pane.querySelector(".pt-scroll").scrollTop = 0;
+  const reverseText = await dragTranslation(win, first, "s2");
+  check(reverseText === "译文", "Selecting on the right preserves the translated text range");
+  await until(() => view._highlightedPosition?.rects[0]?.[0] === 222, "native reverse temporary rectangle");
+  check(first.item.getAnnotations().length === 1, "Reverse location creates no extra Zotero annotation");
+  await until(() => !view._highlightedPosition, "reverse location indicator expires");
+
+  const follow = pane.querySelector(".pt-follow input");
   follow.click();
   const viewport = pane.querySelector(".pt-scroll");
   const pausedScroll = viewport.scrollTop;
@@ -128,6 +170,11 @@ async function run() {
   await drag(win, first.reader, 225, 285);
   check(!follow.checked && viewport.scrollTop === pausedScroll && highlights().join(",") === prior,
     "Pausing leaves the translated reading position intact");
+  pane.querySelector(".pt-scroll").scrollTop = 0;
+  await dragTranslation(win, first, "s2");
+  check(!view._highlightedPosition, "Paused follow leaves the PDF alone after selecting a translation");
+  pane.querySelector(".pt-source-locate").click();
+  await until(() => view._highlightedPosition?.rects[0]?.[0] === 222, "manual source location while follow is paused");
   follow.click();
 
   const second = await open(inputs.otherKey);
@@ -162,6 +209,8 @@ async function run() {
     annotationCount: first.item.getAnnotations().length, checks: [
       "Tools menu", "stored ZIP read offline", "rich text", "image decoding and preview", "keyboard resizing",
       "inline footnote", "native drag for partial and multiple sentences", "duplicate across columns",
-      "native annotation", "pause position", "independent tabs", "missing and stale states", "restore and recheck",
+      "native partial annotation", "whole source excerpt and native copy", "reverse selection preserves right range",
+      "temporary source highlight", "manual location while paused", "independent tabs", "missing and stale states",
+      "restore and recheck",
     ] });
 }

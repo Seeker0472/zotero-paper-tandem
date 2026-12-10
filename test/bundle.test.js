@@ -2,7 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const {
-  LIMITS, validateBundle, checkImage, matchSelection, loadForItem,
+  LIMITS, validateBundle, checkImage, matchSelection, matchSourceGroups,
+  resolveSourceGroups, planSourceDestinations, loadForItem,
 } = require("../addon/bundle.js");
 
 const sourceBytes = Buffer.from("%PDF-1.7 synthetic source");
@@ -151,6 +152,80 @@ test("text fallback normalizes PDF ligatures and preserves uncertainty about rep
   assert.deepEqual(matchSelection(alignment, { text: "finding about thermo-\ndynamics", position: onPage(1, [20, 20, 40, 30]) }), ["ligature"]);
   assert.deepEqual(matchSelection(alignment, { text: "identical phrase.", position: onPage(1) }), ["paragraph"]);
   assert.deepEqual(matchSelection(alignment, { text: "ding", position: onPage(1) }), []);
+});
+
+test("combined native cross-page text cannot confirm a page-only match", () => {
+  const alignment = { groups: [
+    { id: "one", sourceText: "The repeated sentence.", targets: ["first"], locations: [{ pageIndex: 0 }] },
+    { id: "two", sourceText: "The repeated sentence.", targets: ["second"],
+      locations: [{ pageIndex: 1, rects: [[60, 657, 150, 668]] }] },
+  ] };
+  assert.deepEqual(matchSelection(alignment, {
+    text: "A different sentence. The repeated sentence.",
+    position: { pageIndex: 0, rects: [[60, 90, 140, 101]], nextPageRects: [[60, 657, 150, 668]] },
+  }), ["second"]);
+});
+
+test("forward results retain original wording, locations and granularity for source previews", () => {
+  const sentence = entry("s1", "The ﬁrst sentence.", [onPage(0, [20, 200, 120, 210])]);
+  sentence.targets.push("split");
+  const paragraph = entry("p1", "A second paragraph.", [onPage(0, [20, 160, 130, 185])], "paragraph");
+  const region = entry("fig1", "", [onPage(1, [20, 100, 130, 160])], "region");
+  const alignment = { groups: [sentence, paragraph, region] };
+  const selection = {
+    ranges: [
+      { position: onPage(0, [25, 201, 80, 209], [25, 166, 45, 177]) },
+      { position: onPage(1, [25, 110, 120, 150]) },
+    ],
+  };
+  assert.deepEqual(matchSourceGroups(alignment, selection), [sentence, paragraph, region]);
+  assert.deepEqual(matchSelection(alignment, selection), ["s1", "split", "p1", "fig1"]);
+});
+
+test("reverse lookup uses explicit IDs and retains merged and split groups in reading order", () => {
+  const left = entry("division-a", "A repeated sentence.", [onPage(0, [12, 200, 75, 210])]);
+  left.targets.push("division-b", "merged");
+  const right = entry("merged", "A repeated sentence.", [onPage(0, [192, 200, 250, 210])]);
+  const alignment = { groups: [left, right] };
+  assert.deepEqual(resolveSourceGroups(alignment, ["division-b"]), [left]);
+  assert.deepEqual(resolveSourceGroups(alignment, ["merged"]), [left, right]);
+  assert.deepEqual(resolveSourceGroups(alignment, ["merged", "division-b", { id: "division-a" }]), [left, right]);
+  assert.deepEqual(resolveSourceGroups(alignment, ["unknown"]), []);
+  assert.deepEqual(planSourceDestinations(resolveSourceGroups(alignment, ["merged"])), [
+    { pageIndices: [0], destination: { position: onPage(0, [12, 200, 75, 210], [192, 200, 250, 210]) } },
+  ]);
+});
+
+test("falls back to the nearest positioned ancestor without losing explicit page hints", () => {
+  const noPosition = entry("s1", "Known source without a location.", []);
+  const pageOnly = entry("s2", "Known source and page.", [{ pageIndex: 3 }]);
+  const paragraph = entry("p1", "The paragraph source.", [onPage(2, [20, 160, 130, 185])], "paragraph");
+  const unrelated = entry("p1", "Another unpositioned fragment.", [], "paragraph");
+  const figure = entry("fig1", "", [onPage(4, [25, 20, 180, 110])], "region");
+  const alignment = { groups: [noPosition, pageOnly, paragraph, unrelated, figure] };
+  assert.deepEqual(resolveSourceGroups(alignment, [{ id: "s1", ancestors: ["p1", "fig1"] }]), [paragraph]);
+  assert.deepEqual(resolveSourceGroups(alignment, [{ id: "s2", ancestors: ["p1", "fig1"] }]), [pageOnly]);
+  assert.deepEqual(resolveSourceGroups(alignment, [{ id: "cap1", ancestors: ["unknown", "fig1"] }]), [figure]);
+  assert.deepEqual(resolveSourceGroups(alignment, ["s1"]), [noPosition]);
+  assert.deepEqual(planSourceDestinations([noPosition]), []);
+});
+
+test("plans transient native PDF positions for consecutive pages, gaps and page-only locations", () => {
+  const bottom = [12, 8, 70, 18];
+  const top = [15, 550, 80, 560];
+  const secondLine = [15, 535, 48, 545];
+  const across = entry("s1", "Across pages.", [onPage(5, top), onPage(4, bottom), onPage(5, secondLine)]);
+  const line = entry("s2", "Another match.", [onPage(5, top), onPage(6, top)]);
+  const noRect = entry("s3", "Page only.", [onPage(8), { pageIndex: 9 }]);
+  const later = entry("s4", "A later page.", [onPage(10, top)]);
+
+  assert.deepEqual(planSourceDestinations([across, line, noRect, later]), [
+    { pageIndices: [4, 5], destination: { position: { ...onPage(4, bottom), nextPageRects: [top, secondLine] } } },
+    { pageIndices: [6], destination: { position: onPage(6, top) } },
+    { pageIndices: [8], destination: { pageIndex: 8 } },
+    { pageIndices: [9], destination: { pageIndex: 9 } },
+    { pageIndices: [10], destination: { position: onPage(10, top) } },
+  ]);
 });
 
 function simulatedZotero(t) {

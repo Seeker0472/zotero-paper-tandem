@@ -128,14 +128,14 @@ body.pt-open .pt-divider {
   display: flex;
   flex-direction: column;
   height: 100dvh;
+  position: relative;
 }
 
 .pt-header {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: 4px 8px;
   min-height: 54px;
   padding: 8px clamp(12px, 4vw, 22px);
   background: var(--pt-surface);
@@ -153,8 +153,9 @@ body.pt-open .pt-divider {
 .pt-header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-inline-start: auto;
+  justify-content: end;
+  flex-wrap: wrap;
+  gap: 2px 4px;
 }
 
 .pt-follow {
@@ -179,6 +180,20 @@ body.pt-open .pt-divider {
 }
 
 .pt-follow:has(input:disabled) { opacity: 0.65; cursor: default; }
+
+@media (max-width: 340px) {
+  .pt-header {
+    grid-template-columns: 1fr auto;
+  }
+
+  .pt-header > .pt-close { grid-row: 1; grid-column: 2; }
+
+  .pt-header-actions {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    justify-content: start;
+  }
+}
 
 .pt-translation .pt-close {
   display: grid;
@@ -236,6 +251,61 @@ body.pt-open .pt-divider {
 }
 
 .pt-scroll:focus-visible { outline-offset: -2px; }
+
+.pt-source-card {
+  position: absolute;
+  z-index: 2;
+  inset-inline: clamp(8px, 4vw, 24px);
+  max-width: 41rem;
+  max-height: 52dvh;
+  margin-inline: auto;
+  padding: 5px 9px 7px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--pt-ink);
+  background: var(--pt-surface);
+  border: 1px solid var(--pt-edge);
+  border-radius: 8px;
+  box-shadow: 0 4px 18px light-dark(#21362b29, #0007);
+  font-family: var(--pt-sans);
+}
+
+.pt-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.pt-source-label {
+  margin-inline-end: auto;
+  padding-inline-start: 2px;
+  color: var(--pt-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.pt-source-card .pt-action { min-height: 27px; padding-inline: 7px; }
+.pt-source-card .pt-close { width: 26px; min-width: 26px; height: 27px; font-size: 18px; }
+
+.pt-source-text {
+  margin: 5px 2px 2px;
+  padding-block-start: 6px;
+  border-top: 1px solid var(--pt-edge);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.pt-source-feedback {
+  margin-inline: 2px;
+  color: var(--pt-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.pt-source-feedback:not(:empty) { margin-block-start: 5px; }
 
 .pt-article, .pt-message {
   max-width: 43rem;

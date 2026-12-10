@@ -1,22 +1,26 @@
 # 将一篇论文译成中文
 
-以下命令从 PaperTandem 仓库根目录运行。示例 key 需要替换为 Zotero 实际返回的值。
+以下命令从 PaperTandem 仓库根目录运行。示例 key 要替换成 Zotero 实际返回的值。
 
 ## 定位原始附件
 
 ```bash
 python3 tools/papertandem.py find '论文题名或 DOI'
 python3 tools/papertandem.py inspect PUBA2222
-mkdir -p /tmp/papertandem-example
-python3 tools/papertandem.py get-pdf PDFA2222 /tmp/papertandem-example/paper.pdf
-python3 tools/papertandem.py extract /tmp/papertandem-example/paper.pdf /tmp/papertandem-example/work --pdf-key PDFA2222
+workspace=$(mktemp -d)
+pdf_key=PDFA2222
+python3 tools/papertandem.py get-pdf "$pdf_key" "$workspace/paper.pdf"
+python3 tools/papertandem.py extract "$workspace/paper.pdf" "$workspace/draft" --pdf-key "$pdf_key"
+cp -a "$workspace/draft" "$workspace/review"
 ```
 
-首次添加 PDF 时，可以对下载好的 PDF 执行 `python3 tools/papertandem.py import-pdf paper.pdf --doi 10.1234/example`。也可以用 `--metadata item.json` 提供已核对的 Zotero 元数据，或用 `--parent PUBA2222` 追加已有条目的附件。继续用返回的 PDF key 下载 Zotero 存储副本并提取。
+如需新增论文，可以对下载好的 PDF 执行 `import-pdf paper.pdf --doi 10.1234/example`，也可以用 `--metadata item.json` 提供已核对的 Zotero 元数据，或用 `--parent PUBA2222` 给已有条目添加 PDF。继续用返回的 PDF key 下载 Zotero 存储副本并提取。
 
-## 校正原文结构并填写译文
+## 校正结构并填写译文
 
-假设 `source.json` 中同一段落有连续的 `p1-s1`、`p1-s2`。`p1-s1` 的 `input` 为 `The method uses ⟦PT1⟧.`，标记存有行内公式。另有一段图注，其 ID 是 `fig1-s1`。译文可以这样填写。
+在 `review/source.json` 保留原始 ID、页索引和有把握的矩形，按实际阅读顺序调整块。对双栏论文整页校正的做法见 [FAST’18 案例](fast18-layout.md)。
+
+假设校正稿的同一段落中有连续的 `p1-s1`、`p1-s2`，`p1-s1` 的 `input` 有一个行内公式标记 `⟦PT1⟧`。另有图注 `fig1-s1`。将译文写入 `review/translations.json`。
 
 ```json
 {
@@ -28,11 +32,13 @@ python3 tools/papertandem.py extract /tmp/papertandem-example/paper.pdf /tmp/pap
 }
 ```
 
-实际 ID 以 `extract` 生成的文件为准。阅读源 PDF 时，若需要保留原始版面，可裁出一个区域供 `source.json` 中的 `figure`、`table`、`equation` 或行内公式引用。坐标以 PDF 左下为原点，页索引从 0 开始。
+用 `crop` 保留完整布局。页索引从 0 开始，坐标以 PDF 左下为原点，依次为左、下、右、上。
 
 ```bash
-python3 tools/papertandem.py crop /tmp/papertandem-example/paper.pdf /tmp/papertandem-example/work 2 74 215 521 510 images/figure-1.png
+python3 tools/papertandem.py crop "$workspace/paper.pdf" "$workspace/review" 2 74 215 521 510 images/figure-1.png
 ```
+
+下面的正文块引用包内资源，并将只有文字的图注 ID 移入 `caption`。已经由裁图保留的重复图例可以从独立正文段和对应译文中去掉。
 
 ```json
 {
@@ -46,18 +52,44 @@ python3 tools/papertandem.py crop /tmp/papertandem-example/paper.pdf /tmp/papert
 }
 ```
 
-`segments[ID]` 保存 `sourceText`、带标记的 `input`、`locations` 和可选的 `tokens`。将脚注移到 `footnotes` 时保留独立 ID 和原 PDF 位置；使用 `{"type":"footnote","id":"note-1","label":"1"}` 标记在正文出现的位置。每个源 ID 只出现于一个结构位置和一项译文。
+`segments[ID]` 保存 `sourceText`、带标记的 `input`、`locations` 和可选的 `tokens`。将脚注正文移入 `footnotes` 并保留位置，将正文对应的 token 值设为 `{"type":"footnote","id":"note-1","label":"1"}`。每个保留的源 ID 只出现在一个结构位置和一项译文中。
 
-## 校验、上传和同步
-
-```bash
-python3 tools/papertandem.py pack /tmp/papertandem-example/work /tmp/papertandem-example/work/translations.json /tmp/papertandem-example/translation.zip
-python3 tools/papertandem.py validate /tmp/papertandem-example/translation.zip
-python3 tools/papertandem.py upload /tmp/papertandem-example/translation.zip
-```
-
-如需立即同步，在 Zotero 的「工具 → PaperTandem：复制本机同步令牌」取得令牌，通过环境变量 `PAPERTANDEM_SYNC_TOKEN` 提供。这里用 `ZIPA2222` 表示上传命令返回的译文包附件 key。
+## 打包与校验
 
 ```bash
-python3 tools/papertandem.py sync --attachment ZIPA2222 --wait
+python3 tools/papertandem.py pack "$workspace/review" "$workspace/review/translations.json" "$workspace/translation.zip"
+python3 tools/papertandem.py validate "$workspace/translation.zip"
+python3 tools/papertandem.py export-html "$workspace/translation.zip" "$workspace/preview.html"
 ```
+
+`pack` 检查源 ID、占位符和包结构，`validate` 复核最终 ZIP，HTML 预览用于检查阅读顺序、公式、脚注和图片。
+
+## 在真实 Zotero 阅读器验收
+
+```bash
+python3 tools/papertandem.py upload "$workspace/translation.zip"
+```
+
+本地 API 的写入许可由 Zotero 弹窗授予。单次许可可能在分阶段上传时再次询问。用户选择「始终允许」后，CLI 会记住该 Zotero 实例对应的授权。已获授权的自动化也可通过 `ZOTERO_LOCAL_API_KEY` 传入写入凭据。
+
+在 Zotero 打开同一个 PDF，实测以下交互。
+
+- 拖选原文半句，查看对应整句译文。拖选部分译文，核对 PDF 原句、原生临时高亮和跨页「下一处」。带图注及脚注的内容各抽查一处。
+- 检查「显示原文整句」默认关闭。开启后再次拖选部分译文，核对右栏显示的完整原文及「复制原文」。
+- 在左栏拖选部分文字，用 `Ctrl+C`（macOS 为 `⌘C`）和 Zotero 高亮工具检查复制与批注的范围与实际拖选一致。
+- 暂停「跟随选区」后再次拖选，确认两栏保持当前位置，再用「定位原句」手动查看。只有页码的对齐项应跳到对应页。
+
+## 按返回的附件 key 同步
+
+需要立即同步时，从 Zotero 的「工具 → PaperTandem：复制本机同步令牌」获取令牌。`upload` 返回的 `attachmentKey` 是译文 ZIP 的 key，下面假设它为 `ZIPA2222`。在 Bash 终端无回显地粘贴令牌，环境变量的作用域限于子 shell。
+
+```bash
+(
+  read -rs -p '粘贴 PaperTandem 同步令牌后回车 ' PAPERTANDEM_SYNC_TOKEN
+  printf '\n'
+  export PAPERTANDEM_SYNC_TOKEN
+  python3 tools/papertandem.py sync --attachment ZIPA2222 --wait
+)
+```
+
+等待超时后，使用返回的任务 ID 和同一令牌执行 `sync-status ID --wait`。如果任务失败，依据返回的错误处理账号、附件同步设置或冲突。`completed` 确认发起端的同步，在另一端还需同步、下载并打开译文。

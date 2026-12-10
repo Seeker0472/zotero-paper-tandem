@@ -18,15 +18,24 @@
   const listeners = new Map();
   const loads = [];
   const navigations = [];
+  const clipboard = [];
+  let failRectangles = false;
+  let rejectPending;
+  let deferRectangle = false;
   const reader = {
     type: "pdf",
     itemID: 1,
-    _iframeWindow: window,
-    navigate: async destination => navigations.push(destination),
+    navigate: async destination => {
+      if (deferRectangle && destination.position) {
+        deferRectangle = false;
+        await new Promise((_resolve, reject) => { rejectPending = reject; });
+      }
+      if (failRectangles && destination.position) throw new Error("Synthetic unsupported rectangle");
+      navigations.push(destination);
+    },
   };
   const Zotero = {
     Reader: {
-      _readers: [reader],
       registerEventListener: (type, handler) => listeners.set(type, handler),
       unregisterEventListener: type => listeners.delete(type),
     },
@@ -38,14 +47,22 @@
     { id: "a1", sourceText: "The result is reproducible.", targets: ["first"], locations: [pdfLocation(0, 72, 660)] },
     { id: "a2", sourceText: "The result is reproducible.", targets: ["last"], locations: [pdfLocation(0, 280, 660)] },
     { id: "a3", sourceText: "The footnote is linked.", targets: ["note-text"], locations: [pdfLocation(2, 72, 100)] },
+    { id: "a4", sourceText: "The next result is also reproducible.", targets: ["neighbor"], locations: [pdfLocation(0, 180, 660)] },
+    { id: "a5", sourceText: "Page-only heading.", targets: ["intro"], locations: [{ pageIndex: 4 }] },
+    { id: "a6", sourceText: "A sentence spans two pages.", targets: ["paired"],
+      locations: [pdfLocation(5, 40, 90), pdfLocation(6, 40, 600)] },
   ];
   const doc = {
     title: "双栏论文的协同阅读",
     blocks: [
       { type: "heading", level: 1, id: "heading", groups: [group("intro", "实验结果")] },
-      { type: "paragraph", id: "opening", groups: [group("first", { type: "strong", content: ["左栏结果可复现"] }, "。", { type: "footnote", id: "note", label: "1" })] },
+      { type: "paragraph", id: "opening", groups: [
+        group("first", { type: "strong", content: ["左栏结果可复现"] }, "。", { type: "footnote", id: "note", label: "1" }),
+        group("neighbor", "下一条结果也可复现。"),
+      ] },
       ...Array.from({ length: 24 }, (_, index) => ({ type: "paragraph", id: `p${index}`, groups: [group(`spill${index}`, "图文译文保存在本地附件中。按段落排版时，文字可随栏宽自然换行。")]})),
       { type: "paragraph", id: "ending", groups: [group("last", "右栏结果可复现。")] },
+      { type: "paragraph", id: "paired-block", groups: [group("paired", "这是一条跨页句子。")] },
     ],
     footnotes: [{ id: "note", label: "1", groups: [group("note-text", "这条脚注的译文可就地展开。")], location: pdfLocation(2, 72, 100) }],
   };
@@ -63,7 +80,30 @@
   const scroll = () => pane().querySelector(".pt-scroll");
   const targets = () => [...pane().querySelectorAll(".pt-current")].map(node => node.dataset.ptTarget).join(",");
   const check = (condition, message) => { if (!condition) throw new Error(message); };
-  const settle = () => new Promise(resolve => setTimeout(resolve, 40));
+  const settle = (ms = 40) => new Promise(resolve => setTimeout(resolve, ms));
+  const text = id => pane().querySelector(`[data-pt-target="${id}"]`);
+  const followControl = () => pane().querySelector(".pt-follow input");
+  const sourceToggle = () => pane().querySelector(".pt-source-toggle");
+  const excerpt = () => pane().querySelector(".pt-source-text");
+  function selectTranslation(from, to = from, { keyboard = false } = {}) {
+    const content = pane();
+    const range = content.createRange();
+    range.setStart(from, 0);
+    range.setEnd(to, Math.min(to.length, 3));
+    const eventOptions = { bubbles: true, button: 0, pointerId: 1 };
+    if (!keyboard) from.parentElement.dispatchEvent(new content.defaultView.PointerEvent("pointerdown", eventOptions));
+    const selection = content.defaultView.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    if (keyboard) {
+      content.dispatchEvent(new content.defaultView.KeyboardEvent("keyup", {
+        key: "ArrowRight", shiftKey: true, bubbles: true,
+      }));
+    } else {
+      from.parentElement.dispatchEvent(new content.defaultView.PointerEvent("pointerup", eventOptions));
+    }
+    return selection;
+  }
   const select = (index, text = "result") => listeners.get("renderTextSelectionPopup")({
     reader, params: { annotation: { text, position: groups[index].locations[0] } },
   });
@@ -71,6 +111,10 @@
   async function run() {
     const css = await (await fetch("../addon/reader.css")).text();
     PaperTandemReader.start({ id: "reader-test", css });
+    listeners.get("renderToolbar")({
+      reader, doc: document,
+      append: node => document.querySelector(".custom-sections").append(node),
+    });
     const pdf = document.querySelector("#split-view");
     const fullWidth = pdf.clientWidth;
     toggle().click();
@@ -87,7 +131,7 @@
     select(1);
     const scrolled = scroll().scrollTop;
     check(targets() === "last" && scrolled > 0, "Coordinates select an off-screen duplicate and scroll to it");
-    const follow = pane().querySelector("input[type=checkbox]");
+    const follow = followControl();
     follow.click();
     select(0);
     check(targets() === "last" && scroll().scrollTop === scrolled, "Pausing keeps the current highlight and position");
@@ -97,9 +141,82 @@
     pane().querySelector(".pt-location").click();
     check(navigations[0]?.position.pageIndex === 2, "A footnote jumps to its original rectangle");
 
+    check(!sourceToggle().checked && !excerpt()?.textContent.trim(), "Source excerpts are initially off");
+    Object.defineProperty(pane().defaultView.navigator, "clipboard", {
+      configurable: true, value: { async writeText(value) { clipboard.push(value); } },
+    });
+    sourceToggle().click();
+    select(0, "result");
+    check(excerpt()?.textContent === groups[0].sourceText, "A partial source selection shows the whole aligned sentence");
+    pane().querySelector(".pt-source-copy").click();
+    await settle();
+    check(clipboard.at(-1) === groups[0].sourceText, "Copy original copies the complete excerpt");
+
+    const rich = text("first").querySelector("strong").firstChild;
+    const beforeReverse = navigations.length;
+    const saved = selectTranslation(rich);
+    await settle(130);
+    check(navigations.length === beforeReverse + 1 && navigations.at(-1).position.pageIndex === 0
+      && navigations.at(-1).position.rects[0][0] === 72, "Rich text reverse selection uses its sentence ID");
+    check(saved.toString() === "左栏结", "Reverse location leaves the translated text selected");
+
+    const neighboring = text("neighbor").firstChild;
+    selectTranslation(rich, neighboring);
+    await settle(130);
+    const many = navigations.at(-1).position;
+    check(many.rects.length === 2 && many.rects[1][0] === 180, `A reverse range maps multiple sentence rectangles ${JSON.stringify(navigations.slice(-3))}`);
+
+    const noteText = text("note-text").firstChild;
+    selectTranslation(noteText);
+    await settle(130);
+    check(navigations.at(-1).position.pageIndex === 2 && !navigations.at(-1).position.nextPageRects,
+      "Selecting an expanded footnote only maps the actual note");
+
+    follow.click();
+    const paused = navigations.length;
+    selectTranslation(text("last").firstChild);
+    await settle(130);
+    check(navigations.length === paused, "Pausing also stops automatic reverse navigation");
+    pane().querySelector(".pt-source-locate").click();
+    await settle();
+    check(navigations.at(-1).position.rects[0][0] === 280, "Manual location works while following is paused");
+
+    follow.click();
+    selectTranslation(text("intro").firstChild, text("intro").firstChild, { keyboard: true });
+    await settle(130);
+    check(navigations.at(-1).pageIndex === 4 && !navigations.at(-1).position,
+      "A keyboard range at a page-only mapping opens the page");
+    failRectangles = true;
+    selectTranslation(text("last").firstChild);
+    await settle(130);
+    check(navigations.at(-1).pageIndex === 0 && !navigations.at(-1).position,
+      "An unsupported rectangle falls back to its original page");
+    selectTranslation(text("paired").firstChild);
+    await settle(130);
+    check(navigations.at(-1).pageIndex === 5, "A two-page location falls back to its first original page");
+    const next = pane().querySelector(".pt-source-next");
+    check(!next.hidden, "The second original page stays reachable after fallback");
+    next.click();
+    await settle();
+    check(navigations.at(-1).pageIndex === 6, "Next opens the second original page");
+    failRectangles = false;
+
+    deferRectangle = true;
+    selectTranslation(rich);
+    await settle(130);
+    const beforeNewSelection = navigations.length;
+    selectTranslation(text("last").firstChild);
+    await settle(130);
+    rejectPending(new Error("An older rectangle request failed"));
+    await settle();
+    check(navigations.length === beforeNewSelection + 1 && navigations.at(-1).position.rects[0][0] === 280,
+      "A failed older request does not navigate away from a newer selection");
+
     document.documentElement.dataset.colorScheme = "dark";
     await settle();
     check(pane().documentElement.dataset.colorScheme === "dark", "The pane follows the host theme");
+    const header = pane().querySelector(".pt-header");
+    check(header.scrollWidth <= header.clientWidth + 1, "All header controls fit the available width");
     pane().querySelector(".pt-close").click();
     check(pdf.clientWidth === fullWidth && toggle().getAttribute("aria-pressed") === "false", "Close restores full PDF width");
 

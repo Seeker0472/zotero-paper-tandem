@@ -319,8 +319,15 @@ var PaperTandemBundle = (() => {
   function getMatchIndex(alignment) {
     if (!matchIndex.has(alignment)) {
       const byPage = new Map();
+      const byTarget = new Map();
       const withoutPage = [];
       for (const group of alignment.groups) {
+        for (const target of group.targets) {
+          if (!byTarget.has(target)) {
+            byTarget.set(target, []);
+          }
+          byTarget.get(target).push(group);
+        }
         const precision = group.granularity === "region" ? 0 : group.granularity === "paragraph" ? 1 : 2;
         const sourceText = normalizeText(group.sourceText);
         if (!group.locations.length) {
@@ -333,7 +340,7 @@ var PaperTandemBundle = (() => {
           byPage.set(pageIndex, onPage);
         }
       }
-      matchIndex.set(alignment, { byPage, withoutPage });
+      matchIndex.set(alignment, { byPage, byTarget, withoutPage });
     }
     return matchIndex.get(alignment);
   }
@@ -349,11 +356,15 @@ var PaperTandemBundle = (() => {
     if (!position || !isPageIndex(position.pageIndex)) {
       return [];
     }
-    const result = [{ pageIndex: position.pageIndex, rects: position.rects, text: selection.text }];
     if (position.nextPageRects?.length) {
-      result.push({ pageIndex: position.pageIndex + 1, rects: position.nextPageRects, text: selection.text });
+      // Zotero's selection event supplies one combined string. It cannot
+      // independently confirm text-only matches on either page.
+      return [
+        { pageIndex: position.pageIndex, rects: position.rects },
+        { pageIndex: position.pageIndex + 1, rects: position.nextPageRects },
+      ];
     }
-    return result;
+    return [{ pageIndex: position.pageIndex, rects: position.rects, text: selection.text }];
   }
 
   function matchByText(candidates, text) {
@@ -377,7 +388,7 @@ var PaperTandemBundle = (() => {
     return partial.length === 1 ? partial : [];
   }
 
-  function matchSelection(alignment, selection) {
+  function matchSourceGroups(alignment, selection) {
     if (!alignment?.groups || !selection) {
       return [];
     }
@@ -412,8 +423,72 @@ var PaperTandemBundle = (() => {
       matches?.forEach(match => selected.add(match.group));
     }
 
-    const targets = alignment.groups.filter(group => selected.has(group)).flatMap(group => group.targets);
-    return [...new Set(targets)];
+    return alignment.groups.filter(group => selected.has(group));
+  }
+
+  function matchSelection(alignment, selection) {
+    return [...new Set(matchSourceGroups(alignment, selection).flatMap(group => group.targets))];
+  }
+
+  function resolveSourceGroups(alignment, targets) {
+    if (!alignment?.groups || !targets?.length) {
+      return [];
+    }
+
+    const { byTarget } = getMatchIndex(alignment);
+    const selected = new Set();
+    for (const target of targets) {
+      const { id, ancestors = [] } = typeof target === "string" ? { id: target } : target;
+      const direct = byTarget.get(id) || [];
+      if (direct.some(group => group.locations.length)) {
+        direct.forEach(group => selected.add(group));
+        continue;
+      }
+
+      // A fallback is approximate. Use the nearest declared ancestor's
+      // plausible locations and avoid adding its unrelated unlocated text.
+      const fallback = ancestors
+        .map(ancestor => (byTarget.get(ancestor) || []).filter(group => group.locations.length))
+        .find(groups => groups.length);
+      for (const group of fallback || direct) {
+        selected.add(group);
+      }
+    }
+    return alignment.groups.filter(group => selected.has(group));
+  }
+
+  function planSourceDestinations(groups) {
+    const byPage = new Map();
+    for (const group of groups) {
+      for (const { pageIndex, rects = [] } of group.locations) {
+        if (!byPage.has(pageIndex)) {
+          byPage.set(pageIndex, new Map());
+        }
+        const page = byPage.get(pageIndex);
+        for (const rect of rects) {
+          page.set(rect.join(","), rect);
+        }
+      }
+    }
+
+    const pages = [...byPage.keys()].sort((a, b) => a - b);
+    const destinations = [];
+    for (let index = 0; index < pages.length; index++) {
+      const pageIndex = pages[index];
+      const rects = [...byPage.get(pageIndex).values()];
+      const pageIndices = [pageIndex];
+      const destination = rects.length ? { position: { pageIndex, rects } } : { pageIndex };
+      const next = pages[index + 1];
+      const nextRects = next === pageIndex + 1 ? byPage.get(next) : null;
+      // Zotero displays rectangles for one page and optionally its successor.
+      if (rects.length && nextRects?.size) {
+        destination.position.nextPageRects = [...nextRects.values()];
+        pageIndices.push(next);
+        index++;
+      }
+      destinations.push({ pageIndices, destination });
+    }
+    return destinations;
   }
 
   function sha256(Zotero, path) {
@@ -590,7 +665,10 @@ var PaperTandemBundle = (() => {
     return { status: ["stale", "invalid"].find(status => failures.has(status)) || "missing" };
   }
 
-  return { LIMITS, validateBundle, checkImage, matchSelection, loadForItem };
+  return {
+    LIMITS, validateBundle, checkImage, matchSelection, matchSourceGroups,
+    resolveSourceGroups, planSourceDestinations, loadForItem,
+  };
 })();
 
 if (typeof module === "object" && module.exports) {

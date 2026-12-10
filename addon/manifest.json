@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "PaperTandem",
-  "version": "0.1.0",
-  "description": "在 Zotero PDF 阅读器中并排阅读中文译文，按原文选区联动。",
+  "version": "0.2.0",
+  "description": "在 Zotero PDF 阅读器中并排阅读中文译文，支持选区双向定位。",
   "author": "PaperTandem contributors",
   "applications": {
     "zotero": {
